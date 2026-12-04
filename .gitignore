@@ -1,0 +1,21 @@
+# Compiled Java output
+out/
+*.class
+
+# IntelliJ IDEA local/user-specific files
+.idea/workspace.xml
+.idea/shelf/
+.idea/httpRequests/
+.idea/queries/
+.idea/dataSources/
+.idea/dataSources.local.xml
+.idea/tasks.xml
+
+# Runtime generated files during exam/mock runs
+logs/server_response.txt
+logs/server_stream.txt
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.log.tmp

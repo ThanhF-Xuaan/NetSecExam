@@ -1,0 +1,6 @@
+# Điền đáp án theo dạng key=value (mỗi câu 1 dòng). Số nguyên tự động nhận diện.
+q1=SYN_FLOOD
+q2=192.0.2.55
+q3=10.10.20.10
+q4=80
+q5=25
