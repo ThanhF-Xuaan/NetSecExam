@@ -9,6 +9,9 @@ public class Step3_AnalyzeLog {
 
     // ================= [THAY ĐỔI KHI THI] ĐƯỜNG DẪN FILE LOG ĐỀ BÀI =================
     public static final String LOG_FILE_PATH = "logs/_d14814ba328c4a9ba220c79c7ada710b_HTTP-log-1.csv";
+
+    // true = in chi tiết từng gói tin đã bóc tách (hữu ích khi đề hỏi từng dòng log)
+    public static final boolean PRINT_PACKET_DETAILS = false;
     // ================================================================================
 
     public static void main(String[] args) {
@@ -45,6 +48,7 @@ public class Step3_AnalyzeLog {
             System.out.println("\n5. PHÂN BỐ GIAO THỨC & CỜ TCP FLAGS:");
             System.out.println("   - Giao thức: " + report.protocolCounts);
             System.out.println("   - TCP Flags: " + report.flagCounts);
+            printFlagMeanings(report.flagCounts);
 
             System.out.println("\n=================================================================");
             System.out.println("6. DANH SÁCH CẢNH BÁO TẤN CÔNG PHÁT HIỆN ĐƯỢC (" + report.alerts.size() + " cảnh báo):");
@@ -70,6 +74,11 @@ public class Step3_AnalyzeLog {
                         a.getHitCount());
             }
 
+            printApplicationDetails(parsed.packets);
+            if (PRINT_PACKET_DETAILS) {
+                printPacketDetails(parsed.packets);
+            }
+
         } catch (IOException e) {
             System.err.println("Lỗi đọc file log: " + e.getMessage());
             e.printStackTrace();
@@ -82,6 +91,91 @@ public class Step3_AnalyzeLog {
             System.out.printf("   - %-25s : %d gói%n", e.getKey(), e.getValue());
             if (++count >= limit) break;
         }
+    }
+
+    private static String describeTcpFlag(String flag) {
+        switch (flag) {
+            case "S":  return "SYN (Bắt đầu kết nối TCP)";
+            case "S.": return "SYN/ACK (Chấp nhận & đồng bộ kết nối)";
+            case ".":  return "ACK (Xác nhận / hoàn tất bắt tay 3 bước)";
+            case "P.": return "PSH/ACK (Đẩy dữ liệu ứng dụng & xác nhận)";
+            case "F":  return "FIN (Đóng kết nối)";
+            case "F.": return "FIN/ACK (Đóng kết nối & xác nhận)";
+            case "R":  return "RST (Đặt lại hoặc từ chối kết nối)";
+            case "R.": return "RST/ACK (Đặt lại hoặc từ chối kết nối & xác nhận)";
+            case "U":  return "URG (Dữ liệu khẩn)";
+            default:   return "";
+        }
+    }
+
+    private static void printFlagMeanings(Map<String, Integer> flagCounts) {
+        boolean hasKnown = flagCounts.keySet().stream().anyMatch(f -> !describeTcpFlag(f).isEmpty());
+        if (!hasKnown) return;
+        System.out.println("   - Ý nghĩa cờ xuất hiện:");
+        for (String flag : flagCounts.keySet()) {
+            String desc = describeTcpFlag(flag);
+            if (!desc.isEmpty()) {
+                System.out.printf("     * %-4s : %s%n", flag, desc);
+            }
+        }
+    }
+
+    private static void printApplicationDetails(java.util.List<Packet> packets) {
+        java.util.List<Packet> dnsPkts = new java.util.ArrayList<>();
+        java.util.List<Packet> httpPkts = new java.util.ArrayList<>();
+        for (Packet p : packets) {
+            if (p.getDnsQuery() != null || p.getDnsAnswer() != null) dnsPkts.add(p);
+            if (p.getHttpMethod() != null) httpPkts.add(p);
+        }
+        if (dnsPkts.isEmpty() && httpPkts.isEmpty()) return;
+
+        System.out.println("\n=================================================================");
+        System.out.println("8. CHI TIẾT ỨNG DỤNG (DNS & HTTP):");
+        System.out.println("=================================================================");
+        if (!dnsPkts.isEmpty()) {
+            System.out.println("   [DNS] (" + dnsPkts.size() + " bản ghi):");
+            for (Packet p : dnsPkts) {
+                String info = p.getDnsQuery() != null ? "Query: " + p.getDnsQuery() : "";
+                if (p.getDnsAnswer() != null) {
+                    info += (info.isEmpty() ? "" : " | ") + "Answer IP: " + p.getDnsAnswer();
+                }
+                System.out.printf("   - Line %-4d | %s | %s -> %s | %s%n",
+                        p.getLineNo(), p.getTimestamp(),
+                        formatEndpoint(p.getSrcHost(), p.getSrcPort()),
+                        formatEndpoint(p.getDstHost(), p.getDstPort()), info);
+            }
+        }
+        if (!httpPkts.isEmpty()) {
+            System.out.println("   [HTTP] (" + httpPkts.size() + " yêu cầu):");
+            for (Packet p : httpPkts) {
+                String ver = p.getHttpVersion() != null ? " " + p.getHttpVersion() : "";
+                System.out.printf("   - Line %-4d | %s | %s -> %s | %s %s%s%n",
+                        p.getLineNo(), p.getTimestamp(),
+                        formatEndpoint(p.getSrcHost(), p.getSrcPort()),
+                        formatEndpoint(p.getDstHost(), p.getDstPort()),
+                        p.getHttpMethod(), p.getHttpPath(), ver);
+            }
+        }
+    }
+
+    private static void printPacketDetails(java.util.List<Packet> packets) {
+        System.out.println("\n=================================================================");
+        System.out.println("9. CHI TIẾT TỪNG GÓI TIN ĐÃ BÓC TÁCH (" + packets.size() + " gói):");
+        System.out.println("=================================================================");
+        for (Packet p : packets) {
+            String flagDesc = describeTcpFlag(p.getFlags());
+            String flagText = p.getFlags().isEmpty() ? "-"
+                    : (flagDesc.isEmpty() ? p.getFlags() : p.getFlags() + " (" + flagDesc + ")");
+            System.out.printf("   - Line %-4d | %s | %-4s | %s -> %s | Flags: %s | Len: %s%n",
+                    p.getLineNo(), p.getTimestamp(), p.getProtocol(),
+                    formatEndpoint(p.getSrcHost(), p.getSrcPort()),
+                    formatEndpoint(p.getDstHost(), p.getDstPort()),
+                    flagText, p.getLength() != null ? p.getLength() : "-");
+        }
+    }
+
+    private static String formatEndpoint(String host, Integer port) {
+        return port != null ? host + ":" + port : host;
     }
 
     // Gọi hàm này ở cuối main() của Step3_AnalyzeLog khi cần trả lời câu hỏi biến thể

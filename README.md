@@ -180,10 +180,11 @@ Các vị trí cần sửa khi đi thi đều được đánh dấu comment `[TH
 - **Trong `Step2_SubmitAnswers.java`**:
   - Sửa các dòng `answers.put("q1", ...)` đến `"q5"`. Chuỗi đặt trong `"..."`, số nguyên viết trực tiếp không ngoặc kép.
 
-### 5.3. File log đầu vào & Ngày cơ sở (`Step3_AnalyzeLog` & `LogParser`)
+### 5.3. File log đầu vào, Ngày cơ sở & Chế độ hiển thị (`Step3_AnalyzeLog` & `LogParser`)
 | File | Tên biến | Mặc định | Ý nghĩa & Cách tùy biến |
 | --- | --- | --- | --- |
 | `Step3_AnalyzeLog.java` | `LOG_FILE_PATH` | `"logs/_d14814ba328c4a9ba220c79c7ada710b_HTTP-log-1.csv"` | Trỏ tới file log đề bài vừa giải nén (VD: `"logs/exam.log"` hoặc đường dẫn tuyệt đối). |
+| `Step3_AnalyzeLog.java` | `PRINT_PACKET_DETAILS` | `false` | Đặt `true` để in thêm **Mục 9: Chi tiết từng dòng gói tin đã bóc tách** (timestamp, `src:port -> dst:port`, cờ TCP + giải nghĩa, độ dài). Rất hữu ích khi đề trích từng dòng `tcpdump` để hỏi. |
 | `LogParser.java` | `DEFAULT_BASE_DATE` | `"2026-09-09"` | Ngày giả định dùng khi log `tcpdump` chỉ có giờ (`14:18:32.192571`) hoặc log CSV Wireshark dùng thời gian tương đối (`3.144521` giây). |
 | `LogParser.java` | `SERVICE_PORTS` | Map 23 service phổ biến (`http`→80, `domain`→53, `ssh`→22...) | Bổ sung `SERVICE_PORTS.put("ten_dich_vu", port)` nếu log đề bài dùng tên dịch vụ lạ thay cho số cổng. |
 
@@ -216,10 +217,16 @@ Nếu đề thi hỏi thêm các câu biến thể ngoài 10 luật mặc địn
 
 ---
 
-## 6. Danh sách tấn công & Định dạng log hỗ trợ
+## 6. Danh sách tấn công, Bóc tách `tcpdump` & Định dạng log hỗ trợ
 
 - **10 luật phát hiện trong `AttackDetector`:**
   - `SYN_FLOOD` (`HIGH`), `DDOS_SYN_FLOOD` (`HIGH`), `PORT_SCAN` (`HIGH`), `BRUTE_FORCE` (`HIGH`), `PING_OF_DEATH` (`HIGH` khi ICMP `length > 65535`), `ICMP_FLOOD` (`HIGH`), `PLAINTEXT_HTTP` (`MEDIUM`), `SENSITIVE_PORT_ACCESS` (`MEDIUM`), `DNS_BURST` (`MEDIUM`), `DOMAIN_CHANGE` (`LOW` khi truy vấn `>= 2` domain), `TCP_RST_SPIKE` (`MEDIUM`), `SMURF_ATTACK` (`HIGH` khi ICMP tới `.255`), `IP_SPOOFING` (`HIGH` khi nguồn `127.x` hoặc `0.0.0.0`), `C2_BEACONING` (`MEDIUM`).
+- **Bóc tách chi tiết `tcpdump` (phục vụ câu hỏi đọc từng dòng log):**
+  - **Timestamp:** hỗ trợ cả dạng đủ ngày (`2026-09-09 09:00:02.010421`) và dạng chỉ có giờ (`14:18:36.786501` — tự ghép `DEFAULT_BASE_DATE`).
+  - **Endpoint & Tên dịch vụ:** tự đổi `.http`→`80`, `.https`→`443`, `.domain`→`53`, `.ssh`→`22`, `.ftp`→`21`, `.telnet`→`23`, `.smtp`→`25`, `.rdp`→`3389`, `.mysql`→`3306`...; gói `ICMP` không có port giữ nguyên `port = null`.
+  - **TCP Flags & giải nghĩa:** tự động giải nghĩa các cờ xuất hiện trong Mục 5 (`S` = SYN, `S.` = SYN/ACK, `.` = ACK, `P.` = PSH/ACK, `F`/`F.` = FIN/FIN-ACK, `R`/`R.` = RST/RST-ACK, `U` = URG).
+  - **Chi tiết ứng dụng (Mục 8 trong `Step3_AnalyzeLog`):** tự động trích xuất và in ra danh sách tên miền truy vấn DNS (`A? ...`), IP trả về trong DNS response (`A`/`AAAA ...`, hỗ trợ nhiều IP), và yêu cầu HTTP (`Method`, `Path`, `Version` như `GET / HTTP/1.1`).
+  - **In từng gói tin (Mục 9):** bật `PRINT_PACKET_DETAILS = true` trong `Step3_AnalyzeLog.java` (có thể thử ngay với `LOG_FILE_PATH = "logs/tcpdump_traffic_sample.txt"`).
 - **Định dạng log `LogParser` hỗ trợ:**
   - `tcpdump` có ngày (`YYYY-MM-DD HH:MM:SS.xxxxxx ...`) hoặc không ngày (`HH:MM:SS.xxxxxx ...`), hỗ trợ `IP`, `IP6`, `ARP` và tên service thay cho số cổng.
   - Bảng CSV/TSV xuất từ Wireshark (`No.,Time,Source,Destination,Protocol,Info`).

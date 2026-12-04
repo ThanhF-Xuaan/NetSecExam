@@ -70,10 +70,11 @@ public class LogParser {
             "\\[(SYN(?:,\\s*ACK)?|ACK|PSH,\\s*ACK|FIN(?:,\\s*ACK)?|RST(?:,\\s*ACK)?|URG)(?:\\]|\\b)"
     );
     private static final Pattern LENGTH_RE = Pattern.compile("(?:length|Len=)\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DNS_PAREN_LEN_RE = Pattern.compile("\\((\\d+)\\)\\s*$");
     private static final Pattern ARROW_PORT_RE = Pattern.compile("(\\d+)\\s*->\\s*(\\d+)");
     private static final Pattern DNS_QUERY_RE = Pattern.compile("(?:A|AAAA|CNAME|MX|TXT|PTR|NS)\\?\\s+([a-zA-Z0-9.-]+)");
-    private static final Pattern DNS_ANSWER_RE = Pattern.compile("\\s(?:A|AAAA)\\s+([0-9a-fA-F.:]+)");
-    private static final Pattern HTTP_RE = Pattern.compile("(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)\\s+(\\S+)\\s+HTTP/\\d\\.\\d");
+    private static final Pattern DNS_ANSWER_RE = Pattern.compile("\\s(?:A|AAAA)\\s+((?:\\d{1,3}\\.){3}\\d{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:]+)");
+    private static final Pattern HTTP_RE = Pattern.compile("(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)\\s+(\\S+)\\s+(HTTP/\\d\\.\\d)");
 
     public static class ParseResult {
         public final List<Packet> packets;
@@ -188,13 +189,19 @@ public class LogParser {
                 String detail = m.group("detail");
 
                 String flags = normalizeFlags(detail);
+                String protocol = detectProtocol(ipver, detail, flags, src.port, dst.port);
+
                 Integer length = null;
                 Matcher lenM = LENGTH_RE.matcher(detail);
                 if (lenM.find()) {
                     length = Integer.parseInt(lenM.group(1));
+                } else if ("DNS".equals(protocol)) {
+                    Matcher dnsLenM = DNS_PAREN_LEN_RE.matcher(detail);
+                    if (dnsLenM.find()) {
+                        length = Integer.parseInt(dnsLenM.group(1));
+                    }
                 }
 
-                String protocol = detectProtocol(ipver, detail, flags, src.port, dst.port);
                 Packet pkt = new Packet(lineNo, ts, ipver, src.host, src.port, dst.host, dst.port,
                         protocol, flags, length, detail, rawLine);
 
@@ -264,14 +271,27 @@ public class LogParser {
             String q = dq.group(1).replaceAll("\\.+$", "");
             pkt.setDnsQuery(q);
         }
-        Matcher da = DNS_ANSWER_RE.matcher(detail);
-        if (da.find()) {
-            pkt.setDnsAnswer(da.group(1));
+
+        boolean isDnsPacket = "DNS".equalsIgnoreCase(pkt.getProtocol())
+                || (pkt.getSrcPort() != null && pkt.getSrcPort() == 53)
+                || (pkt.getDstPort() != null && pkt.getDstPort() == 53)
+                || pkt.getDnsQuery() != null;
+        if (isDnsPacket) {
+            Matcher da = DNS_ANSWER_RE.matcher(detail);
+            java.util.Set<String> answers = new java.util.LinkedHashSet<>();
+            while (da.find()) {
+                answers.add(da.group(1));
+            }
+            if (!answers.isEmpty()) {
+                pkt.setDnsAnswer(String.join(", ", answers));
+            }
         }
+
         Matcher hm = HTTP_RE.matcher(detail);
         if (hm.find()) {
             pkt.setHttpMethod(hm.group(1));
             pkt.setHttpPath(hm.group(2));
+            pkt.setHttpVersion(hm.group(3));
         }
     }
 
