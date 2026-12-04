@@ -198,7 +198,7 @@ Khi file log đề thi có ít hoặc nhiều gói hơn bình thường (ví d�
 | `DDOS_SYN_THRESHOLD` | `40` | Tổng gói `SYN` từ 3 IP nguồn trở lên vào cùng `(dstHost, dstPort)` trong cửa sổ. |
 | `PORT_SCAN_THRESHOLD` | `8` | Số lượng cổng đích **khác nhau** bị 1 IP nguồn gửi `SYN` tới cùng 1 đích. |
 | `ICMP_FLOOD_THRESHOLD` | `15` | Số gói ICMP (trừ `echo reply`) từ 1 nguồn tới 1 đích trong cửa sổ. |
-| `BRUTE_FORCE_THRESHOLD` | `6` | Số gói `SYN` lặp vào `AUTH_PORTS` hoặc số request `HTTP POST` trong cửa sổ. |
+| `BRUTE_FORCE_THRESHOLD` | `6` | Số gói `SYN` lặp vào `AUTH_PORTS`, `HTTP POST`, hoặc `HTTP GET` vào `/login`, `/signin`, `/auth`, `/admin` trong cửa sổ. |
 | `DNS_BURST_THRESHOLD` | `20` | Số truy vấn DNS từ 1 IP nguồn. |
 | `RST_SPIKE_THRESHOLD` | `10` | Số gói TCP Reset (`R`) giữa cùng cặp `(srcHost, dstHost)`. |
 | `BEACON_MIN_COUNT` | `5` | Số lần kết nối `SYN` tối thiểu để xét C2 Beaconing (chu kỳ trung bình `>= 5.0` giây). |
@@ -221,12 +221,22 @@ Nếu đề thi hỏi thêm các câu biến thể ngoài 10 luật mặc địn
 
 - **10 luật phát hiện trong `AttackDetector`:**
   - `SYN_FLOOD` (`HIGH`), `DDOS_SYN_FLOOD` (`HIGH`), `PORT_SCAN` (`HIGH`), `BRUTE_FORCE` (`HIGH`), `PING_OF_DEATH` (`HIGH` khi ICMP `length > 65535`), `ICMP_FLOOD` (`HIGH`), `PLAINTEXT_HTTP` (`MEDIUM`), `SENSITIVE_PORT_ACCESS` (`MEDIUM`), `DNS_BURST` (`MEDIUM`), `DOMAIN_CHANGE` (`LOW` khi truy vấn `>= 2` domain), `TCP_RST_SPIKE` (`MEDIUM`), `SMURF_ATTACK` (`HIGH` khi ICMP tới `.255`), `IP_SPOOFING` (`HIGH` khi nguồn `127.x` hoặc `0.0.0.0`), `C2_BEACONING` (`MEDIUM`).
-- **Bóc tách chi tiết `tcpdump` (phục vụ câu hỏi đọc từng dòng log):**
+- **Bóc tách chi tiết `tcpdump` (phục vụ câu hỏi đọc từng dòng log & chuỗi chuyển hướng):**
   - **Timestamp:** hỗ trợ cả dạng đủ ngày (`2026-09-09 09:00:02.010421`) và dạng chỉ có giờ (`14:18:36.786501` — tự ghép `DEFAULT_BASE_DATE`).
   - **Endpoint & Tên dịch vụ:** tự đổi `.http`→`80`, `.https`→`443`, `.domain`→`53`, `.ssh`→`22`, `.ftp`→`21`, `.telnet`→`23`, `.smtp`→`25`, `.rdp`→`3389`, `.mysql`→`3306`...; gói `ICMP` không có port giữ nguyên `port = null`.
-  - **TCP Flags & giải nghĩa:** tự động giải nghĩa các cờ xuất hiện trong Mục 5 (`S` = SYN, `S.` = SYN/ACK, `.` = ACK, `P.` = PSH/ACK, `F`/`F.` = FIN/FIN-ACK, `R`/`R.` = RST/RST-ACK, `U` = URG).
-  - **Chi tiết ứng dụng (Mục 8 trong `Step3_AnalyzeLog`):** tự động trích xuất và in ra danh sách tên miền truy vấn DNS (`A? ...`), IP trả về trong DNS response (`A`/`AAAA ...`, hỗ trợ nhiều IP), và yêu cầu HTTP (`Method`, `Path`, `Version` như `GET / HTTP/1.1`).
-  - **In từng gói tin (Mục 9):** bật `PRINT_PACKET_DETAILS = true` trong `Step3_AnalyzeLog.java` (có thể thử ngay với `LOG_FILE_PATH = "logs/tcpdump_traffic_sample.txt"`).
+  - **TCP Flags & giải nghĩa:** tự động giải nghĩa các cờ xuất hiện trong Mục 5 (`S` = SYN, `S.` = SYN/ACK, `.` = ACK, `P` = PSH, `P.` = PSH/ACK, `F`/`F.` = FIN/FIN-ACK, `R`/`R.` = RST/RST-ACK, `U` = URG).
+  - **Chi tiết ứng dụng (Mục 8 trong `Step3_AnalyzeLog`):** tự động in:
+    - `[DNS]` + **`[CHUỖI PHIÊN DNS -> KẾT NỐI & CHÊNH LỆCH THỜI GIAN]`**: tự ghép `Domain -> Resolved IP`, thời điểm truy vấn, chênh lệch giây giữa các truy vấn, và `srcPort` kết nối TCP/HTTP tiếp theo (phục vụ nhận diện chuyển hướng/website giả mạo như `yummyrecipesforme.com` → `greatrecipesforme.com`).
+    - `[HTTP Requests]` (`Method`, `Path`, `Version` như `GET / HTTP/1.1` hoặc `HTTP/2`) và `[HTTP Responses]` (`HTTP/1.1 200 OK ...`).
+  - **In từng gói tin (Mục 9):** bật `PRINT_PACKET_DETAILS = true` trong `Step3_AnalyzeLog.java` (có thể thử ngay với `LOG_FILE_PATH = "logs/tcpdump_traffic_sample.txt"` hoặc `"logs/document.txt"`).
+- **Lưu ý nhanh cho 2 dạng đề thi thường gặp:**
+  - **Dạng 1 — Log tấn công tổng hợp (`document.txt` hoặc CSV xuất từ Excel/Wireshark):**
+    - Khi thấy cả `SYN_FLOOD` và `DDOS_SYN_FLOOD`, kiểm tra kỹ câu hỏi hỏi về **1 IP tấn công chính** (`SYN_FLOOD`, VD `203.0.113.0`: 139 gói) hay **tổng từ nhiều nguồn** (`DDOS_SYN_FLOOD`, VD 8 IP: 146 gói).
+    - Nếu file convert từ Excel/CSV có `port 0` ở dòng HTTP (VD `198.51.100.23.0 > 192.0.2.1.80`), đây là ký hiệu thiếu port nguồn trong log gốc — `PLAINTEXT_HTTP` vẫn đếm đủ cả 2 chiều `srcPort == 80` và `dstPort == 80`.
+    - Nếu đề hỏi về lượng gói `RST/ACK` server phản hồi (VD `8` gói `< 10`), hãy hạ `RST_SPIKE_THRESHOLD` xuống mức phù hợp.
+  - **Dạng 2 — Log đọc hiểu `tcpdump` / chuyển hướng DNS / Brute Force:**
+    - Bật `PRINT_PACKET_DETAILS = true`, đọc Mục 5 (cờ TCP) và Mục 8 (DNS + chênh lệch thời gian + đổi `srcPort` + HTTP request).
+    - Nếu gặp Brute Force vào cổng web không chuẩn (VD `8080`), thêm cổng vào `AUTH_PORTS` hoặc điều chỉnh `BRUTE_FORCE_THRESHOLD`.
 - **Định dạng log `LogParser` hỗ trợ:**
   - `tcpdump` có ngày (`YYYY-MM-DD HH:MM:SS.xxxxxx ...`) hoặc không ngày (`HH:MM:SS.xxxxxx ...`), hỗ trợ `IP`, `IP6`, `ARP` và tên service thay cho số cổng.
   - Bảng CSV/TSV xuất từ Wireshark (`No.,Time,Source,Destination,Protocol,Info`).

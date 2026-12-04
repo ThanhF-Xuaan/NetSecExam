@@ -193,7 +193,8 @@ public class AttackDetector {
         for (Packet p : packets) {
             boolean isAuthSyn = isPureSyn(p) && p.getDstPort() != null && AUTH_PORTS.contains(p.getDstPort());
             boolean isHttpPost = "POST".equalsIgnoreCase(p.getHttpMethod());
-            if (isAuthSyn || isHttpPost) {
+            boolean isHttpAuthGet = "GET".equalsIgnoreCase(p.getHttpMethod()) && isAuthWebPath(p.getHttpPath());
+            if (isAuthSyn || isHttpPost || isHttpAuthGet) {
                 int port = p.getDstPort() != null ? p.getDstPort() : 80;
                 String key = p.getSrcHost() + "|" + p.getDstHost() + "|" + port;
                 authAttempts.computeIfAbsent(key, k -> new ArrayList<>()).add(p);
@@ -269,7 +270,12 @@ public class AttackDetector {
         Map<Integer, List<Packet>> sensitiveHits = new LinkedHashMap<>();
 
         for (Packet p : packets) {
-            if ((p.getDstPort() != null && p.getDstPort() == 80) || p.getHttpMethod() != null) {
+            boolean isHttpTraffic = (p.getDstPort() != null && p.getDstPort() == 80)
+                    || (p.getSrcPort() != null && p.getSrcPort() == 80)
+                    || "HTTP".equalsIgnoreCase(p.getProtocol())
+                    || p.getHttpMethod() != null
+                    || p.getHttpStatus() != null;
+            if (isHttpTraffic) {
                 httpPkts.add(p);
             }
             if (p.getDstPort() != null && SENSITIVE_PORTS.contains(p.getDstPort())) {
@@ -471,6 +477,13 @@ public class AttackDetector {
             }
         }
         return maxCount;
+    }
+
+    private static boolean isAuthWebPath(String path) {
+        if (path == null) return false;
+        String lower = path.toLowerCase();
+        return lower.contains("/login") || lower.contains("/signin")
+                || lower.contains("/auth") || lower.contains("/admin");
     }
 
     private static List<String> buildSampleEvidence(List<Packet> items, int limit) {

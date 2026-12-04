@@ -99,6 +99,7 @@ public class Step3_AnalyzeLog {
             case "S.": return "SYN/ACK (Chấp nhận & đồng bộ kết nối)";
             case ".":  return "ACK (Xác nhận / hoàn tất bắt tay 3 bước)";
             case "P.": return "PSH/ACK (Đẩy dữ liệu ứng dụng & xác nhận)";
+            case "P":  return "PSH (Đẩy dữ liệu ứng dụng - Data Push)";
             case "F":  return "FIN (Đóng kết nối)";
             case "F.": return "FIN/ACK (Đóng kết nối & xác nhận)";
             case "R":  return "RST (Đặt lại hoặc từ chối kết nối)";
@@ -122,12 +123,14 @@ public class Step3_AnalyzeLog {
 
     private static void printApplicationDetails(java.util.List<Packet> packets) {
         java.util.List<Packet> dnsPkts = new java.util.ArrayList<>();
-        java.util.List<Packet> httpPkts = new java.util.ArrayList<>();
+        java.util.List<Packet> httpReqPkts = new java.util.ArrayList<>();
+        java.util.List<Packet> httpRespPkts = new java.util.ArrayList<>();
         for (Packet p : packets) {
             if (p.getDnsQuery() != null || p.getDnsAnswer() != null) dnsPkts.add(p);
-            if (p.getHttpMethod() != null) httpPkts.add(p);
+            if (p.getHttpMethod() != null) httpReqPkts.add(p);
+            if (p.getHttpStatus() != null) httpRespPkts.add(p);
         }
-        if (dnsPkts.isEmpty() && httpPkts.isEmpty()) return;
+        if (dnsPkts.isEmpty() && httpReqPkts.isEmpty() && httpRespPkts.isEmpty()) return;
 
         System.out.println("\n=================================================================");
         System.out.println("8. CHI TIẾT ỨNG DỤNG (DNS & HTTP):");
@@ -144,10 +147,11 @@ public class Step3_AnalyzeLog {
                         formatEndpoint(p.getSrcHost(), p.getSrcPort()),
                         formatEndpoint(p.getDstHost(), p.getDstPort()), info);
             }
+            printDnsSessionTimeline(packets);
         }
-        if (!httpPkts.isEmpty()) {
-            System.out.println("   [HTTP] (" + httpPkts.size() + " yêu cầu):");
-            for (Packet p : httpPkts) {
+        if (!httpReqPkts.isEmpty()) {
+            System.out.println("   [HTTP Requests] (" + httpReqPkts.size() + " yêu cầu):");
+            for (Packet p : httpReqPkts) {
                 String ver = p.getHttpVersion() != null ? " " + p.getHttpVersion() : "";
                 System.out.printf("   - Line %-4d | %s | %s -> %s | %s %s%s%n",
                         p.getLineNo(), p.getTimestamp(),
@@ -156,6 +160,75 @@ public class Step3_AnalyzeLog {
                         p.getHttpMethod(), p.getHttpPath(), ver);
             }
         }
+        if (!httpRespPkts.isEmpty()) {
+            System.out.println("   [HTTP Responses] (" + httpRespPkts.size() + " phản hồi):");
+            for (Packet p : httpRespPkts) {
+                System.out.printf("   - Line %-4d | %s | %s -> %s | %s%n",
+                        p.getLineNo(), p.getTimestamp(),
+                        formatEndpoint(p.getSrcHost(), p.getSrcPort()),
+                        formatEndpoint(p.getDstHost(), p.getDstPort()),
+                        p.getHttpStatus());
+            }
+        }
+    }
+
+    private static void printDnsSessionTimeline(java.util.List<Packet> rawPackets) {
+        java.util.List<Packet> sorted = new java.util.ArrayList<>(rawPackets);
+        sorted.sort(java.util.Comparator.comparing(Packet::getTimestamp));
+        java.time.LocalDateTime prevQueryTime = null;
+        int sessionNo = 0;
+
+        for (int i = 0; i < sorted.size(); i++) {
+            Packet q = sorted.get(i);
+            if (q.getDnsQuery() == null) continue;
+            sessionNo++;
+            if (sessionNo == 1) {
+                System.out.println("   [CHUỖI PHIÊN DNS -> KẾT NỐI & CHÊNH LỆCH THỜI GIAN]:");
+            }
+
+            String resolvedIp = findMatchingDnsAnswer(sorted, i, q);
+            Packet firstConn = findFirstConnectionAfterDns(sorted, i, q, resolvedIp);
+
+            String deltaText = "";
+            if (prevQueryTime != null) {
+                double sec = java.time.Duration.between(prevQueryTime, q.getTimestamp()).toMillis() / 1000.0;
+                deltaText = String.format(" (+%.1fs so với truy vấn trước)", sec);
+            }
+            prevQueryTime = q.getTimestamp();
+
+            String connText = firstConn == null ? "Không thấy kết nối TCP/HTTP tiếp theo"
+                    : String.format("%s (srcPort: %s -> %s)",
+                    firstConn.getTimestamp(),
+                    firstConn.getSrcPort() != null ? firstConn.getSrcPort() : "-",
+                    formatEndpoint(firstConn.getDstHost(), firstConn.getDstPort()));
+
+            System.out.printf("   %d) %s -> IP: %s | DNS: %s%s | Kết nối: %s%n",
+                    sessionNo, q.getDnsQuery(), resolvedIp != null ? resolvedIp : "N/A",
+                    q.getTimestamp(), deltaText, connText);
+        }
+    }
+
+    private static String findMatchingDnsAnswer(java.util.List<Packet> sorted, int startIdx, Packet q) {
+        for (int j = startIdx + 1; j < sorted.size(); j++) {
+            Packet a = sorted.get(j);
+            if (a.getDnsAnswer() != null && a.getDstHost().equals(q.getSrcHost())
+                    && (q.getSrcPort() == null || q.getSrcPort().equals(a.getDstPort()))) {
+                return a.getDnsAnswer();
+            }
+        }
+        return null;
+    }
+
+    private static Packet findFirstConnectionAfterDns(java.util.List<Packet> sorted, int startIdx, Packet q, String resolvedIp) {
+        for (int k = startIdx + 1; k < sorted.size(); k++) {
+            Packet c = sorted.get(k);
+            if (!c.getSrcHost().equals(q.getSrcHost())) continue;
+            if (!AttackDetector.isPureSyn(c) && c.getHttpMethod() == null) continue;
+            boolean hostMatches = c.getDstHost().equalsIgnoreCase(q.getDnsQuery())
+                    || (resolvedIp != null && resolvedIp.contains(c.getDstHost()));
+            if (hostMatches) return c;
+        }
+        return null;
     }
 
     private static void printPacketDetails(java.util.List<Packet> packets) {

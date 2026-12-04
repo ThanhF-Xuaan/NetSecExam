@@ -67,14 +67,15 @@ public class LogParser {
     private static final Pattern TCPDUMP_FLAG_RE = Pattern.compile("Flags\\s+\\[([^\\]]+)\\]");
     private static final Pattern IPV4_BARE_RE = Pattern.compile("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$");
     private static final Pattern WIRESHARK_FLAG_RE = Pattern.compile(
-            "\\[(SYN(?:,\\s*ACK)?|ACK|PSH,\\s*ACK|FIN(?:,\\s*ACK)?|RST(?:,\\s*ACK)?|URG)(?:\\]|\\b)"
+            "\\[(SYN(?:,\\s*ACK)?|ACK|PSH(?:,\\s*ACK)?|FIN(?:,\\s*ACK)?|RST(?:,\\s*ACK)?|URG)(?:\\]|\\b)"
     );
     private static final Pattern LENGTH_RE = Pattern.compile("(?:length|Len=)\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DNS_PAREN_LEN_RE = Pattern.compile("\\((\\d+)\\)\\s*$");
     private static final Pattern ARROW_PORT_RE = Pattern.compile("(\\d+)\\s*->\\s*(\\d+)");
     private static final Pattern DNS_QUERY_RE = Pattern.compile("(?:A|AAAA|CNAME|MX|TXT|PTR|NS)\\?\\s+([a-zA-Z0-9.-]+)");
     private static final Pattern DNS_ANSWER_RE = Pattern.compile("\\s(?:A|AAAA)\\s+((?:\\d{1,3}\\.){3}\\d{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:]+)");
-    private static final Pattern HTTP_RE = Pattern.compile("(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)\\s+(\\S+)\\s+(HTTP/\\d\\.\\d)");
+    private static final Pattern HTTP_RE = Pattern.compile("(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH)\\s+(\\S+)\\s+(HTTP/\\d(?:\\.\\d)?)");
+    private static final Pattern HTTP_RESP_RE = Pattern.compile("(HTTP/\\d(?:\\.\\d)?\\s+\\d{3}\\b[^\\r\\n]*)");
 
     public static class ParseResult {
         public final List<Packet> packets;
@@ -164,6 +165,7 @@ public class LogParser {
                 case "SYN,ACK": return "S.";
                 case "ACK": return ".";
                 case "PSH,ACK": return "P.";
+                case "PSH": return "P";
                 case "FIN,ACK": return "F.";
                 case "FIN": return "F";
                 case "RST,ACK": return "R.";
@@ -292,6 +294,11 @@ public class LogParser {
             pkt.setHttpMethod(hm.group(1));
             pkt.setHttpPath(hm.group(2));
             pkt.setHttpVersion(hm.group(3));
+        } else {
+            Matcher hr = HTTP_RESP_RE.matcher(detail);
+            if (hr.find()) {
+                pkt.setHttpStatus(hr.group(1).trim());
+            }
         }
     }
 

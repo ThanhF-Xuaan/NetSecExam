@@ -25,6 +25,7 @@ public class Packet {
     private String httpMethod;
     private String httpPath;
     private String httpVersion;
+    private String httpStatus;
 
     public Packet(int lineNo, LocalDateTime timestamp, String ipVersion,
                   String srcHost, Integer srcPort, String dstHost, Integer dstPort,
@@ -67,6 +68,8 @@ public class Packet {
     public void setHttpPath(String httpPath) { this.httpPath = httpPath; }
     public String getHttpVersion() { return httpVersion; }
     public void setHttpVersion(String httpVersion) { this.httpVersion = httpVersion; }
+    public String getHttpStatus() { return httpStatus; }
+    public void setHttpStatus(String httpStatus) { this.httpStatus = httpStatus; }
 
     @Override
     public String toString() {
