@@ -17,6 +17,7 @@ public class AttackDetector {
     public static int RST_SPIKE_THRESHOLD = 10;     // Số gói TCP Reset (RST)
     public static int BEACON_MIN_COUNT = 5;         // Số kết nối lặp đều đặn nghi C2 Beaconing
     public static double BEACON_MAX_JITTER = 2.0;   // Sai số chu kỳ tối đa (giây) cho C2 Beaconing
+    public static int MAC_FLOOD_THRESHOLD = 20;     // Số lượng địa chỉ MAC nguồn khác nhau trong cửa sổ thời gian (MAC Flooding)
 
     // Danh sách các cổng nhạy cảm & cổng xác thực thường bị Brute Force
     public static final Set<Integer> SENSITIVE_PORTS = Set.of(21, 23, 25, 3306, 3389, 5432);
@@ -85,6 +86,7 @@ public class AttackDetector {
         detectTcpResets(packets, alerts);
         detectIpSpoofingAndSmurf(packets, alerts);
         detectC2Beaconing(packets, alerts);
+        detectMacFlooding(packets, alerts);
 
         // Sắp xếp cảnh báo theo mức độ ưu tiên: HIGH -> MEDIUM -> LOW
         Map<String, Integer> rank = Map.of("HIGH", 1, "MEDIUM", 2, "LOW", 3);
@@ -459,6 +461,63 @@ public class AttackDetector {
                 }
             }
         }
+    }
+
+    // 11. Phát hiện MAC Flooding: nhiều địa chỉ MAC nguồn khác nhau trong cửa sổ thời gian
+    private static void detectMacFlooding(List<Packet> packets, List<Alert> alerts) {
+        List<Packet> macPackets = new ArrayList<>();
+        Set<String> allDistinctMacs = new LinkedHashSet<>();
+        Map<String, Integer> dstCounts = new HashMap<>();
+
+        for (Packet p : packets) {
+            if (p.getSrcMac() != null && !p.getSrcMac().isEmpty()) {
+                macPackets.add(p);
+                allDistinctMacs.add(p.getSrcMac());
+                String dst = p.getDstMac() != null && !p.getDstMac().isEmpty() ? p.getDstMac() : p.getDstHost();
+                if (dst != null && !dst.isEmpty()) {
+                    dstCounts.merge(dst, 1, Integer::sum);
+                }
+            }
+        }
+        if (macPackets.isEmpty()) return;
+
+        int maxDistinctInWindow = maxDistinctMacsInWindow(macPackets, WINDOW_SECONDS);
+        if (maxDistinctInWindow >= MAC_FLOOD_THRESHOLD) {
+            String topDst = dstCounts.entrySet().stream()
+                    .max(Map.Entry.comparingByValue())
+                    .map(Map.Entry::getKey)
+                    .orElse("SWITCH_CAM_TABLE");
+            Alert alert = new Alert(
+                    "HIGH", "MAC_FLOODING",
+                    "Phát hiện tấn công làm tràn bảng MAC (MAC Flooding)",
+                    String.format("Phát hiện %d địa chỉ MAC nguồn khác nhau (tối đa %d MAC/%ds) trên %d gói tin, dấu hiệu làm tràn CAM table của Switch.",
+                            allDistinctMacs.size(), maxDistinctInWindow, WINDOW_SECONDS, macPackets.size()),
+                    buildSampleEvidence(macPackets, 3),
+                    "Bật Port Security trên Switch (giới hạn số MAC tối đa mỗi cổng), dùng sticky MAC và xác thực 802.1X."
+            ).withTargetInfo("MULTIPLE_MAC(" + allDistinctMacs.size() + ")", topDst, null, allDistinctMacs.size());
+            alerts.add(alert);
+        }
+    }
+
+    private static int maxDistinctMacsInWindow(List<Packet> sortedMacPkts, int windowSeconds) {
+        int left = 0;
+        int maxDistinct = 0;
+        long windowMillis = windowSeconds * 1000L;
+        Map<String, Integer> freq = new HashMap<>();
+
+        for (int right = 0; right < sortedMacPkts.size(); right++) {
+            String rMac = sortedMacPkts.get(right).getSrcMac();
+            freq.merge(rMac, 1, Integer::sum);
+            while (Duration.between(sortedMacPkts.get(left).getTimestamp(), sortedMacPkts.get(right).getTimestamp()).toMillis() > windowMillis) {
+                String lMac = sortedMacPkts.get(left).getSrcMac();
+                freq.computeIfPresent(lMac, (k, v) -> v <= 1 ? null : v - 1);
+                left++;
+            }
+            if (freq.size() > maxDistinct) {
+                maxDistinct = freq.size();
+            }
+        }
+        return maxDistinct;
     }
 
     // Thuật toán cửa sổ trượt 2 con trỏ (Sliding Window) tối ưu O(N)

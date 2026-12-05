@@ -57,6 +57,23 @@ public class LogParser {
                     "(?<dst>\\S+?):\\s*(?<detail>.*)$"
     );
 
+    // Regex cho dòng tcpdump -e (có địa chỉ MAC Layer-2 ở đầu dòng)
+    private static final Pattern MAC_ADDR_RE = Pattern.compile("^(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}$");
+    private static final Pattern TCPDUMP_ETH_LINE_RE = Pattern.compile(
+            "^(?:(?<date>\\d{4}-\\d{2}-\\d{2})\\s+)?" +
+                    "(?<time>\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)\\s+" +
+                    "(?<srcMac>(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2})(?:\\s+\\([^)]*\\))?\\s+>\\s+" +
+                    "(?<dstMac>(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}|Broadcast)(?:\\s+\\([^)]*\\))?,\\s*(?<rest>.*)$"
+    );
+    private static final Pattern INNER_IP_RE = Pattern.compile(
+            "ethertype\\s+(?<ipver>IPv4|IPv6)\\s*(?:\\([^)]*\\))?[^:]*:\\s*(?<src>\\S+)\\s+>\\s+(?<dst>\\S+?):\\s*(?<detail>.*)$"
+    );
+    private static final Pattern TCPDUMP_ARP_LINE_RE = Pattern.compile(
+            "^(?:(?<date>\\d{4}-\\d{2}-\\d{2})\\s+)?(?<time>\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)\\s+ARP,\\s*(?<detail>.*)$"
+    );
+    private static final Pattern ARP_WHO_HAS_RE = Pattern.compile("who-has\\s+(\\S+)\\s+tell\\s+(\\S+?)(?:,|$)");
+    private static final Pattern ARP_REPLY_RE = Pattern.compile("Reply\\s+(\\S+)\\s+is-at\\s+((?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2})");
+
     // Regex cho định dạng bảng CSV/TSV xuất từ Wireshark (Edge Case 7)
     // VD: 47,3.144521,198.51.100.23,192.0.2.1,TCP,42584->443 [SYN] Seq=0 Win=5792 Len=120
     private static final Pattern TABULAR_LINE_RE = Pattern.compile(
@@ -185,29 +202,65 @@ public class LogParser {
         if (m.matches()) {
             try {
                 LocalDateTime ts = parseTimestamp(m.group("date"), m.group("time"), baseDate);
-                String ipver = m.group("ipver");
-                Endpoint src = splitEndpoint(m.group("src"));
-                Endpoint dst = splitEndpoint(m.group("dst"));
-                String detail = m.group("detail");
+                return buildTcpdumpPacket(lineNo, ts, m.group("ipver"), m.group("src"), m.group("dst"),
+                        m.group("detail"), rawLine, null, null);
+            } catch (Exception e) {
+                return null;
+            }
+        }
 
-                String flags = normalizeFlags(detail);
-                String protocol = detectProtocol(ipver, detail, flags, src.port, dst.port);
+        // 1b. Thử khớp định dạng tcpdump -e (Layer-2 Ethernet MAC header)
+        Matcher em = TCPDUMP_ETH_LINE_RE.matcher(line);
+        if (em.matches()) {
+            try {
+                LocalDateTime ts = parseTimestamp(em.group("date"), em.group("time"), baseDate);
+                String srcMac = em.group("srcMac").toLowerCase();
+                String rawDstMac = em.group("dstMac");
+                String dstMac = "Broadcast".equalsIgnoreCase(rawDstMac) ? "ff:ff:ff:ff:ff:ff" : rawDstMac.toLowerCase();
+                String rest = em.group("rest");
 
-                Integer length = null;
-                Matcher lenM = LENGTH_RE.matcher(detail);
-                if (lenM.find()) {
-                    length = Integer.parseInt(lenM.group(1));
-                } else if ("DNS".equals(protocol)) {
-                    Matcher dnsLenM = DNS_PAREN_LEN_RE.matcher(detail);
-                    if (dnsLenM.find()) {
-                        length = Integer.parseInt(dnsLenM.group(1));
-                    }
+                Matcher inner = INNER_IP_RE.matcher(rest);
+                if (inner.find()) {
+                    String ipver = "IPv6".equalsIgnoreCase(inner.group("ipver")) ? "IP6" : "IP";
+                    return buildTcpdumpPacket(lineNo, ts, ipver, inner.group("src"), inner.group("dst"),
+                            inner.group("detail"), rawLine, srcMac, dstMac);
                 }
 
-                Packet pkt = new Packet(lineNo, ts, ipver, src.host, src.port, dst.host, dst.port,
-                        protocol, flags, length, detail, rawLine);
+                String proto = rest.toUpperCase().contains("ARP") ? "ARP" : "ETH";
+                Integer length = extractLength(rest);
+                Packet pkt = new Packet(lineNo, ts, "ETH", srcMac, null, dstMac, null,
+                        proto, "", length, rest, rawLine);
+                pkt.setSrcMac(srcMac);
+                pkt.setDstMac(dstMac);
+                return pkt;
+            } catch (Exception e) {
+                return null;
+            }
+        }
 
-                enrichDnsAndHttp(pkt, detail);
+        // 1c. Thử khớp định dạng ARP chuẩn của tcpdump (ARP, Request who-has / Reply is-at)
+        Matcher am = TCPDUMP_ARP_LINE_RE.matcher(line);
+        if (am.matches()) {
+            try {
+                LocalDateTime ts = parseTimestamp(am.group("date"), am.group("time"), baseDate);
+                String detail = am.group("detail");
+                String srcHost = "ARP";
+                String dstHost = "Broadcast";
+                String srcMac = null;
+
+                Matcher wm = ARP_WHO_HAS_RE.matcher(detail);
+                Matcher rm = ARP_REPLY_RE.matcher(detail);
+                if (wm.find()) {
+                    dstHost = wm.group(1);
+                    srcHost = wm.group(2);
+                } else if (rm.find()) {
+                    srcHost = rm.group(1);
+                    srcMac = rm.group(2).toLowerCase();
+                }
+
+                Packet pkt = new Packet(lineNo, ts, "ARP", srcHost, null, dstHost, null,
+                        "ARP", "", extractLength(detail), detail, rawLine);
+                if (srcMac != null) pkt.setSrcMac(srcMac);
                 return pkt;
             } catch (Exception e) {
                 return null;
@@ -238,14 +291,12 @@ public class LogParser {
                 }
 
                 String flags = normalizeFlags(info);
-                Integer length = null;
-                Matcher lenM = LENGTH_RE.matcher(info);
-                if (lenM.find()) {
-                    length = Integer.parseInt(lenM.group(1));
-                }
+                Integer length = extractLength(info);
 
                 Packet pkt = new Packet(lineNo, ts, "IP", srcHost, srcPort, dstHost, dstPort,
                         proto, flags, length, info, rawLine);
+                if (MAC_ADDR_RE.matcher(srcHost).matches()) pkt.setSrcMac(srcHost.toLowerCase());
+                if (MAC_ADDR_RE.matcher(dstHost).matches()) pkt.setDstMac(dstHost.toLowerCase());
                 enrichDnsAndHttp(pkt, info);
                 return pkt;
             } catch (Exception e) {
@@ -254,6 +305,35 @@ public class LogParser {
         }
 
         return null;
+    }
+
+    private static Packet buildTcpdumpPacket(int lineNo, LocalDateTime ts, String ipver,
+                                             String srcRaw, String dstRaw, String detail, String rawLine,
+                                             String srcMac, String dstMac) {
+        Endpoint src = splitEndpoint(srcRaw);
+        Endpoint dst = splitEndpoint(dstRaw);
+        String flags = normalizeFlags(detail);
+        String protocol = detectProtocol(ipver, detail, flags, src.port, dst.port);
+
+        Integer length = extractLength(detail);
+        if (length == null && "DNS".equals(protocol)) {
+            Matcher dnsLenM = DNS_PAREN_LEN_RE.matcher(detail);
+            if (dnsLenM.find()) {
+                length = Integer.parseInt(dnsLenM.group(1));
+            }
+        }
+
+        Packet pkt = new Packet(lineNo, ts, ipver, src.host, src.port, dst.host, dst.port,
+                protocol, flags, length, detail, rawLine);
+        if (srcMac != null) pkt.setSrcMac(srcMac);
+        if (dstMac != null) pkt.setDstMac(dstMac);
+        enrichDnsAndHttp(pkt, detail);
+        return pkt;
+    }
+
+    private static Integer extractLength(String text) {
+        Matcher lenM = LENGTH_RE.matcher(text);
+        return lenM.find() ? Integer.parseInt(lenM.group(1)) : null;
     }
 
     private static String detectProtocol(String ipver, String detail, String flags, Integer srcPort, Integer dstPort) {

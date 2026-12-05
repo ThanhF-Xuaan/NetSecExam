@@ -30,7 +30,7 @@ NetSecExam/
 │   ├── MockExamServer.java        # [Cách 4 - Thi thử] Server giả lập chạy tại 127.0.0.1:9999 để luyện tập trước khi thi
 │   ├── Step3_AnalyzeLog.java      # Bộ phân tích log & in báo cáo tổng hợp + tóm tắt nhanh đáp án
 │   ├── LogParser.java             # Đọc log tcpdump (có/thiếu ngày, IP/IP6/ARP, tên service) & CSV/TSV Wireshark
-│   ├── AttackDetector.java        # 10 luật phát hiện tấn công với thuật toán cửa sổ trượt O(N)
+│   ├── AttackDetector.java        # 11 nhóm luật phát hiện tấn công với thuật toán cửa sổ trượt O(N)
 │   ├── Packet.java                # Mô hình 1 dòng log/gói tin đã bóc tách
 │   ├── Alert.java                 # Mô hình cảnh báo (severity, category, attackerIp, victimIp, targetPort, hitCount...)
 │   └── JsonHelper.java            # Tạo & trích xuất JSON phẳng không cần thư viện ngoài
@@ -203,6 +203,7 @@ Khi file log đề thi có ít hoặc nhiều gói hơn bình thường (ví d�
 | `RST_SPIKE_THRESHOLD` | `10` | Số gói TCP Reset (`R`) giữa cùng cặp `(srcHost, dstHost)`. |
 | `BEACON_MIN_COUNT` | `5` | Số lần kết nối `SYN` tối thiểu để xét C2 Beaconing (chu kỳ trung bình `>= 5.0` giây). |
 | `BEACON_MAX_JITTER` | `2.0` | Sai số chu kỳ tối đa (giây) cho C2 Beaconing. |
+| `MAC_FLOOD_THRESHOLD` | `20` | Số lượng địa chỉ MAC nguồn **khác nhau** trong cửa sổ thời gian (phát hiện `MAC_FLOODING`). |
 | `SENSITIVE_PORTS` | `{21, 23, 25, 3306, 3389, 5432}` | Danh sách cổng dịch vụ nhạy cảm cần cảnh báo khi có truy cập. |
 | `AUTH_PORTS` | `{21, 22, 23, 25, 110, 143, 445, 587, 993, 995, 1433, 3306, 3389, 5432}` | Danh sách cổng xác thực dùng để phát hiện Brute Force. |
 
@@ -219,8 +220,8 @@ Nếu đề thi hỏi thêm các câu biến thể ngoài 10 luật mặc địn
 
 ## 6. Danh sách tấn công, Bóc tách `tcpdump` & Định dạng log hỗ trợ
 
-- **10 luật phát hiện trong `AttackDetector`:**
-  - `SYN_FLOOD` (`HIGH`), `DDOS_SYN_FLOOD` (`HIGH`), `PORT_SCAN` (`HIGH`), `BRUTE_FORCE` (`HIGH`), `PING_OF_DEATH` (`HIGH` khi ICMP `length > 65535`), `ICMP_FLOOD` (`HIGH`), `PLAINTEXT_HTTP` (`MEDIUM`), `SENSITIVE_PORT_ACCESS` (`MEDIUM`), `DNS_BURST` (`MEDIUM`), `DOMAIN_CHANGE` (`LOW` khi truy vấn `>= 2` domain), `TCP_RST_SPIKE` (`MEDIUM`), `SMURF_ATTACK` (`HIGH` khi ICMP tới `.255`), `IP_SPOOFING` (`HIGH` khi nguồn `127.x` hoặc `0.0.0.0`), `C2_BEACONING` (`MEDIUM`).
+- **11 nhóm luật phát hiện trong `AttackDetector`:**
+  - `SYN_FLOOD` (`HIGH`), `DDOS_SYN_FLOOD` (`HIGH`), `PORT_SCAN` (`HIGH`), `BRUTE_FORCE` (`HIGH`), `PING_OF_DEATH` (`HIGH` khi ICMP `length > 65535`), `ICMP_FLOOD` (`HIGH`), `MAC_FLOODING` (`HIGH` khi nhiều MAC nguồn khác nhau vượt `MAC_FLOOD_THRESHOLD`), `PLAINTEXT_HTTP` (`MEDIUM`), `SENSITIVE_PORT_ACCESS` (`MEDIUM`), `DNS_BURST` (`MEDIUM`), `DOMAIN_CHANGE` (`LOW` khi truy vấn `>= 2` domain), `TCP_RST_SPIKE` (`MEDIUM`), `SMURF_ATTACK` (`HIGH` khi ICMP tới `.255`), `IP_SPOOFING` (`HIGH` khi nguồn `127.x` hoặc `0.0.0.0`), `C2_BEACONING` (`MEDIUM`).
 - **Bóc tách chi tiết `tcpdump` (phục vụ câu hỏi đọc từng dòng log & chuỗi chuyển hướng):**
   - **Timestamp:** hỗ trợ cả dạng đủ ngày (`2026-09-09 09:00:02.010421`) và dạng chỉ có giờ (`14:18:36.786501` — tự ghép `DEFAULT_BASE_DATE`).
   - **Endpoint & Tên dịch vụ:** tự đổi `.http`→`80`, `.https`→`443`, `.domain`→`53`, `.ssh`→`22`, `.ftp`→`21`, `.telnet`→`23`, `.smtp`→`25`, `.rdp`→`3389`, `.mysql`→`3306`...; gói `ICMP` không có port giữ nguyên `port = null`.
@@ -238,8 +239,9 @@ Nếu đề thi hỏi thêm các câu biến thể ngoài 10 luật mặc địn
     - Bật `PRINT_PACKET_DETAILS = true`, đọc Mục 5 (cờ TCP) và Mục 8 (DNS + chênh lệch thời gian + đổi `srcPort` + HTTP request).
     - Nếu gặp Brute Force vào cổng web không chuẩn (VD `8080`), thêm cổng vào `AUTH_PORTS` hoặc điều chỉnh `BRUTE_FORCE_THRESHOLD`.
 - **Định dạng log `LogParser` hỗ trợ:**
-  - `tcpdump` có ngày (`YYYY-MM-DD HH:MM:SS.xxxxxx ...`) hoặc không ngày (`HH:MM:SS.xxxxxx ...`), hỗ trợ `IP`, `IP6`, `ARP` và tên service thay cho số cổng.
-  - Bảng CSV/TSV xuất từ Wireshark (`No.,Time,Source,Destination,Protocol,Info`).
+  - `tcpdump` có ngày (`YYYY-MM-DD HH:MM:SS.xxxxxx ...`) hoặc không ngày (`HH:MM:SS.xxxxxx ...`), hỗ trợ `IP`, `IP6`, `ARP` (cả dạng `ARP, Request who-has / Reply is-at`) và tên service thay cho số cổng.
+  - `tcpdump -e` có header Ethernet Layer-2 (`MAC_src > MAC_dst, ethertype IPv4/IPv6/ARP ...`) để bóc tách `srcMac`/`dstMac` phục vụ phát hiện `MAC_FLOODING`.
+  - Bảng CSV/TSV xuất từ Wireshark (`No.,Time,Source,Destination,Protocol,Info`), tự nhận diện cột Source/Destination nếu là địa chỉ MAC.
   - Tự động bỏ qua dòng trống và dòng comment `#`, thống kê các dòng không nhận dạng được (`ignoredLines`).
 
 ---

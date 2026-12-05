@@ -35,6 +35,14 @@ public class Step3_AnalyzeLog {
             System.out.println("   - Số dòng không nhận dạng (bỏ qua):  " + report.ignoredLines.size()
                     + (report.ignoredLines.isEmpty() ? "" : " -> Dòng: " + report.ignoredLines));
             System.out.println("   - Khoảng thời gian quan sát:        " + report.timeStart + "  -->  " + report.timeEnd);
+            long distinctMacs = parsed.packets.stream()
+                    .map(Packet::getSrcMac)
+                    .filter(m -> m != null && !m.isEmpty())
+                    .distinct()
+                    .count();
+            if (distinctMacs > 0) {
+                System.out.println("   - Số địa chỉ MAC nguồn duy nhất:    " + distinctMacs);
+            }
 
             System.out.println("\n2. TOP ĐỊA CHỈ NGUỒN (SOURCE IP):");
             printTopMap(report.topSources, 5);
@@ -239,11 +247,14 @@ public class Step3_AnalyzeLog {
             String flagDesc = describeTcpFlag(p.getFlags());
             String flagText = p.getFlags().isEmpty() ? "-"
                     : (flagDesc.isEmpty() ? p.getFlags() : p.getFlags() + " (" + flagDesc + ")");
-            System.out.printf("   - Line %-4d | %s | %-4s | %s -> %s | Flags: %s | Len: %s%n",
+            String macText = (p.getSrcMac() != null && !p.getSrcMac().equalsIgnoreCase(p.getSrcHost()))
+                    ? " | MAC: " + p.getSrcMac() + " -> " + (p.getDstMac() != null ? p.getDstMac() : "-")
+                    : "";
+            System.out.printf("   - Line %-4d | %s | %-4s | %s -> %s | Flags: %s | Len: %s%s%n",
                     p.getLineNo(), p.getTimestamp(), p.getProtocol(),
                     formatEndpoint(p.getSrcHost(), p.getSrcPort()),
                     formatEndpoint(p.getDstHost(), p.getDstPort()),
-                    flagText, p.getLength() != null ? p.getLength() : "-");
+                    flagText, p.getLength() != null ? p.getLength() : "-", macText);
         }
     }
 

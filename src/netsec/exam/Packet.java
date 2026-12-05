@@ -26,6 +26,8 @@ public class Packet {
     private String httpPath;
     private String httpVersion;
     private String httpStatus;
+    private String srcMac;
+    private String dstMac;
 
     public Packet(int lineNo, LocalDateTime timestamp, String ipVersion,
                   String srcHost, Integer srcPort, String dstHost, Integer dstPort,
@@ -70,6 +72,10 @@ public class Packet {
     public void setHttpVersion(String httpVersion) { this.httpVersion = httpVersion; }
     public String getHttpStatus() { return httpStatus; }
     public void setHttpStatus(String httpStatus) { this.httpStatus = httpStatus; }
+    public String getSrcMac() { return srcMac; }
+    public void setSrcMac(String srcMac) { this.srcMac = srcMac; }
+    public String getDstMac() { return dstMac; }
+    public void setDstMac(String dstMac) { this.dstMac = dstMac; }
 
     @Override
     public String toString() {
